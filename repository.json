@@ -1,0 +1,17 @@
+{
+  "author": "shadowjig",
+  "gitHubUrl": "https://github.com/shadowjig/shadowjig-hubitat-integrations",
+  "packages": [
+    {
+      "name": "Harmony-NG Hub Parent",
+      "category": "Integrations",
+      "location": "https://raw.githubusercontent.com/shadowjig/shadowjig-hubitat-integrations/main/drivers/harmony-ng-hubitat/packageManifest.json",
+      "description": "Control Harmony-NG activities from Hubitat using automatically discovered child switches.",
+      "tags": [
+        "LAN",
+        "IR & RF",
+        "Multimedia"
+      ]
+    }
+  ]
+}
