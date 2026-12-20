@@ -1,0 +1,12 @@
+Harmony-NG Hub Parent for Hubitat
+
+Based in part on the Logitech Harmony Hub Parent driver by Dan G Ogorchock:
+https://github.com/ogiewon/Hubitat/tree/master/Drivers/logitech-harmony-hub-parent.src
+Copyright 2018-2022 Dan G Ogorchock
+
+Modified in 2026 for Harmony-NG: replaced the Logitech XMPP transport with
+Harmony-NG HTTP API calls; adapted activity discovery, status polling, and
+activity child naming.
+
+The original driver is licensed under the Apache License, Version 2.0. See
+the accompanying LICENSE file for the full terms.
