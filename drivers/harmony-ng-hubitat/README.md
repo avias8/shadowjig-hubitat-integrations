@@ -1,6 +1,6 @@
 # Harmony-NG driver for Hubitat
 
-With Logitech outages recently (~winter 2026) I switched my Harmony Remote and Hub to use this firmware: https://github.com/Harmony-NG/harmony-ng
+With Logitech outages recently (~winter 2026) I switched my Harmony Remote and Hub to use this 3rd part firmware: https://github.com/Harmony-NG/harmony-ng
 As such a Hubitat integration was missing, so I created this integration.  
 
 This Hubitat parent driver connects to a Harmony-NG Hub (github link above) activities and creates a **Generic Component Switch** child for each activity. Turn a child on to start the activity. Turn the active child off, or turn the parent off, to power everything off. Turning an inactive child off will not stop the currently running activity. **Refresh** also updates the names and labels of existing activity children, including children whose labels were changed manually in Hubitat, without replacing their devices.
