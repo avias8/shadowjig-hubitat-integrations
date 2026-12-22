@@ -22,6 +22,7 @@ import groovy.transform.Field
 
 @Field static final int WS_MIN_RECONNECT_SECONDS = 5
 @Field static final int WS_MAX_RECONNECT_SECONDS = 60
+@Field static final int BUTTON_LEARN_SECONDS = 30
 @Field static final Set VALID_KEY_ACTIONS = ["tap", "press", "hold", "release"] as Set
 
 metadata {
@@ -29,6 +30,7 @@ metadata {
         capability "Actuator"
         capability "Initialize"
         capability "Presence Sensor"
+        capability "PushableButton"
         capability "Refresh"
         capability "Switch"
 
@@ -36,6 +38,7 @@ metadata {
         attribute "currentActivityId", "string"
         attribute "activityState", "string"
         attribute "wsStatus", "string"
+        attribute "buttonLearningStatus", "string"
 
         command "startActivity", [[name: "Activity ID", type: "STRING", description: "Harmony-NG activity ID"]]
         command "stopActivity"
@@ -49,6 +52,8 @@ metadata {
             [name: "Command", type: "STRING", description: "Command name on the device"]
         ]
         command "favorite", [[name: "Label", type: "STRING", description: "Favorite button label in the running activity"]]
+        command "learnRemoteButton", [[name: "Hubitat button number*", type: "ENUM", constraints: ["1", "2", "3", "4"], description: "Press the desired physical key on the configured RF remote within 30 seconds"]]
+        command "cancelRemoteButtonLearning"
         command "volumeUp"
         command "volumeDown"
         command "mute"
@@ -65,7 +70,11 @@ metadata {
         input name: "hubPort", type: "text", title: "Harmony-NG HTTP port", defaultValue: "8089", required: true
         input name: "accessToken", type: "password", title: "Personal access token (leave blank if authentication is off)", required: false
         input name: "defaultActivity", type: "enum", title: "Activity started by turning on the parent switch", options: activityOptions(), required: false
-        input name: "remoteSlot", type: "enum", title: "Remote slot for activity keys and favorites", options: ["1": "Slot 1", "2": "Slot 2", "3": "Slot 3", "4": "Slot 4", "5": "Slot 5", "6": "Slot 6"], defaultValue: "1", required: true
+        input name: "remoteSlot", type: "enum", title: "Remote slot for activity keys, favorites, and physical buttons", options: ["1": "Slot 1", "2": "Slot 2", "3": "Slot 3", "4": "Slot 4", "5": "Slot 5", "6": "Slot 6"], defaultValue: "1", required: true
+        input name: "remoteButton1", type: "text", title: "RF remote key for Hubitat button 1", description: "Use learnRemoteButton or enter the exact case-sensitive Harmony-NG button identifier. Blank disables it.", required: false
+        input name: "remoteButton2", type: "text", title: "RF remote key for Hubitat button 2", description: "Exact Harmony-NG button identifier (case-sensitive); leave blank to disable.", required: false
+        input name: "remoteButton3", type: "text", title: "RF remote key for Hubitat button 3", description: "Exact Harmony-NG button identifier (case-sensitive); leave blank to disable.", required: false
+        input name: "remoteButton4", type: "text", title: "RF remote key for Hubitat button 4", description: "Exact Harmony-NG button identifier (case-sensitive); leave blank to disable.", required: false
         input name: "useWebSocket", type: "bool", title: "Use WebSocket (/ws) for instant updates (falls back to polling)", defaultValue: true
         input name: "pollSeconds", type: "enum", title: "Status check / keepalive interval", options: ["30": "30 seconds", "60": "1 minute", "120": "2 minutes", "300": "5 minutes"], defaultValue: "30"
         input name: "debugLogging", type: "bool", title: "Enable debug logging", defaultValue: false
@@ -73,6 +82,8 @@ metadata {
 }
 
 void installed() {
+    advertiseButtons()
+    sendEvent(name: "buttonLearningStatus", value: "idle")
     sendEvent(name: "presence", value: "not present")
     sendEvent(name: "switch", value: "off")
     sendEvent(name: "wsStatus", value: "disconnected")
@@ -89,7 +100,16 @@ void initialize() {
 
 void updated() {
     unschedule()
+    if (state.buttonLearningNumber != null) {
+        stopRemoteButtonLearning()
+        publishIfChanged(device, "buttonLearningStatus", "idle")
+    }
+    if (device.currentValue("buttonLearningStatus") == null) {
+        sendEvent(name: "buttonLearningStatus", value: "idle")
+    }
     disconnectWebSocket()
+    advertiseButtons()
+    validateButtonMappings()
     if (!hubIp?.toString()?.trim()) {
         log.warn "${device.displayName}: enter the Harmony-NG Hub LAN IP and save preferences"
         return
@@ -233,7 +253,7 @@ void connectWebSocket() {
         Map opts = [pingInterval: 30]
         Map hdrs = authHeaders()
         if (hdrs) opts.headers = hdrs
-        interfaces.webSocket.connect(url, opts)
+        interfaces.webSocket.connect(opts, url)
     } catch (Exception e) {
         log.warn "${device.displayName}: WebSocket connect failed: ${e.message}"
         publishIfChanged(device, "wsStatus", "disconnected")
@@ -308,6 +328,9 @@ void parse(String message) {
         case "activity_state":
             applyStatus(msg.activity?.toString(), msg.state, msg.queued)
             break
+        case "button":
+            handleRemoteButton(msg)
+            break
         case "config_changed":
             if (debugLogging) log.debug "${device.displayName}: config_changed received, scheduling refresh"
             runIn(2, "refresh", [overwrite: true])
@@ -327,6 +350,133 @@ void parse(String message) {
             if (debugLogging) log.debug "${device.displayName}: ignored WebSocket message type '${type}'"
             break
     }
+}
+
+private void advertiseButtons() {
+    if (device.currentValue("numberOfButtons")?.toString() != "4") {
+        sendEvent(name: "numberOfButtons", value: 4)
+    }
+}
+
+private void validateButtonMappings() {
+    Map<String, Integer> seen = [:]
+    (1..4).each { int number ->
+        String key = buttonMapping(number)
+        if (key) {
+            if (seen.containsKey(key)) {
+                log.warn "${device.displayName}: Harmony-NG button '${key}' is assigned to Hubitat buttons ${seen[key]} and ${number}; ambiguous presses will be ignored"
+            } else {
+                seen[key] = number
+            }
+        }
+    }
+}
+
+private String buttonMapping(int number) {
+    return settings["remoteButton${number}"]?.toString()?.trim()
+}
+
+void learnRemoteButton(String buttonNumber) {
+    String selected = buttonNumber?.trim()
+    if (!(selected in ["1", "2", "3", "4"])) {
+        log.warn "${device.displayName}: select a Hubitat button number from 1 to 4"
+        return
+    }
+    if (!isWebSocketConnected()) {
+        stopRemoteButtonLearning()
+        log.warn "${device.displayName}: connect the Harmony-NG WebSocket before learning a button"
+        publishIfChanged(device, "buttonLearningStatus", "WebSocket disconnected")
+        return
+    }
+
+    int number = selected.toInteger()
+    state.buttonLearningNumber = number
+    state.buttonLearningExpiresAt = now() + BUTTON_LEARN_SECONDS * 1000L
+    runIn(BUTTON_LEARN_SECONDS, "expireRemoteButtonLearning", [overwrite: true])
+    publishIfChanged(device, "buttonLearningStatus", "waiting for button ${number} on slot ${parsedRemoteSlot()}")
+    log.info "${device.displayName}: press the desired key on RF remote slot ${parsedRemoteSlot()} for Hubitat button ${number} within ${BUTTON_LEARN_SECONDS} seconds"
+}
+
+void cancelRemoteButtonLearning() {
+    stopRemoteButtonLearning()
+    publishIfChanged(device, "buttonLearningStatus", "idle")
+    log.info "${device.displayName}: RF remote button learning cancelled"
+}
+
+void expireRemoteButtonLearning() {
+    if (state.buttonLearningNumber == null) return
+    long remainingMs = ((state.buttonLearningExpiresAt ?: 0L) as long) - now()
+    if (remainingMs > 0L) {
+        int remainingSeconds = Math.max(1, ((remainingMs + 999L) / 1000L) as int)
+        runIn(remainingSeconds, "expireRemoteButtonLearning", [overwrite: true])
+        return
+    }
+    int number = state.buttonLearningNumber as int
+    stopRemoteButtonLearning()
+    publishIfChanged(device, "buttonLearningStatus", "timed out")
+    log.warn "${device.displayName}: learning Hubitat button ${number} timed out; mapping unchanged"
+}
+
+private void stopRemoteButtonLearning() {
+    state.buttonLearningNumber = null
+    state.buttonLearningExpiresAt = null
+    unschedule("expireRemoteButtonLearning")
+}
+
+private void captureRemoteButton(int number, String button) {
+    boolean duplicate = (1..4).any { int other ->
+        other != number && buttonMapping(other) == button
+    }
+    if (duplicate) {
+        log.warn "${device.displayName}: '${button}' is already mapped to another Hubitat button; still waiting for button ${number}"
+        return
+    }
+
+    stopRemoteButtonLearning()
+    try {
+        device.updateSetting("remoteButton${number}", [value: button, type: "text"])
+        publishIfChanged(device, "buttonLearningStatus", "mapped button ${number}: ${button}")
+        log.info "${device.displayName}: mapped Hubitat button ${number} to RF remote key '${button}'"
+    } catch (Exception e) {
+        publishIfChanged(device, "buttonLearningStatus", "save failed for button ${number}")
+        log.warn "${device.displayName}: could not save RF remote key for Hubitat button ${number}: ${e.message}"
+    }
+}
+
+private void handleRemoteButton(Map msg) {
+    if (msg.source != "remote_rf") return
+
+    String button = (msg.button instanceof String) ? msg.button : null
+    String action = (msg.action instanceof String) ? msg.action : null
+    if (debugLogging) log.debug "${device.displayName}: RF remote slot ${msg.slot} button '${button}' action '${action}'"
+    if (!(msg.slot instanceof Number) || msg.slot != parsedRemoteSlot()) return
+    // A short key with a long/double-press binding is reported as a single tap.
+    if (!button || !(action in ["press", "tap"])) return
+
+    if (state.buttonLearningNumber != null) {
+        if (now() >= ((state.buttonLearningExpiresAt ?: 0L) as long)) {
+            expireRemoteButtonLearning()
+        } else {
+            captureRemoteButton(state.buttonLearningNumber as int, button)
+            return
+        }
+    }
+
+    List<Integer> matches = []
+    (1..4).each { int number ->
+        if (buttonMapping(number) == button) matches << number
+    }
+    if (matches.size() != 1) return
+
+    sendEvent(name: "pushed", value: matches[0], isStateChange: true, type: "physical")
+}
+
+void push(Integer buttonNumber) {
+    if (buttonNumber == null || buttonNumber < 1 || buttonNumber > 4) {
+        log.warn "${device.displayName}: push requires a Hubitat button number from 1 to 4"
+        return
+    }
+    sendEvent(name: "pushed", value: buttonNumber, isStateChange: true, type: "digital")
 }
 
 private void sendWsMessage(Map payload) {

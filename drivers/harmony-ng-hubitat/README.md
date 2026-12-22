@@ -7,6 +7,8 @@ This Hubitat parent driver connects to a Harmony-NG Hub (github link above) acti
 
 The driver connects to the Harmony-NG Hub's `/ws` WebSocket on port `8089` by default for instant activity updates (and automatically refreshes when `config_changed` arrives), with exponential-backoff reconnect and HTTP polling fallback if the socket disconnects or **Use WebSocket** is turned off. It authenticates using an `Authorization: Bearer` header when a token is configured — it does not put the token in the URL, and it does not connect to the handheld remote's USB Ethernet address or the stock Logitech WebSocket service.
 
+The parent device also exposes **PushableButton** with four buttons. Physical presses from the configured Harmony RF remote slot become Hubitat `pushed` events on the parent, so the parent can be selected directly in Button Controller and other button apps. Button events require the WebSocket connection; HTTP polling does not carry them.
+
 ## Install with Hubitat Package Manager
 In HPM, Search for Harmony-NG from shadowjig in Hubitat Package Manager and install it.
 
@@ -17,6 +19,16 @@ In HPM, Search for Harmony-NG from shadowjig in Hubitat Package Manager and inst
 3. Save preferences.
 4. Select a **default activity** and save preferences again if you want the parent device's On command to start an activity. Child switches work without a default activity.
 5. Click **Refresh** and check that the activity child switches appear. Turn one on, then confirm the Harmony-NG Hub starts the activity. Use the child devices in Rule Machine, Button Controller, or Hubitat Dashboard.
+
+### Map physical keys from an RF remote
+
+1. Set **Remote slot** to the slot where your Harmony-NG RF remote is paired (default `1`) and leave **Use WebSocket** enabled. This works with any paired RF remote model; the keys do not have to be Home Control keys.
+2. Wait for the parent's **wsStatus** attribute to show `connected`. Run **learnRemoteButton** on the parent, select Hubitat button `1`, then press the physical key you want to assign within 30 seconds. The **buttonLearningStatus** attribute reports the result.
+3. Repeat for buttons `2`, `3`, and `4` as desired. **cancelRemoteButtonLearning** ends a pending capture. A key already mapped to another button is rejected and the driver keeps waiting until the timeout; a timeout leaves the existing mapping unchanged. The captured press is consumed and does not trigger a Hubitat automation.
+
+You can also enter or edit the exact case-sensitive Harmony-NG `button` identifiers in the four **RF remote key for Hubitat button 1–4** preferences. To discover them manually, enable debug logging and press each key; the parent log shows `RF remote slot ... button '...' action '...'`. Leave a field blank to disable that Hubitat button. The same identifier in more than one field is ambiguous and is ignored.
+
+Only `button` WebSocket events with `source: "remote_rf"` from that slot are eligible. `press` emits one Hubitat push; Harmony-NG may instead report a short physical press as `tap` when a long or double press binding exists, which also emits one push. `hold` and `release` do not push. API client and Bluetooth remote events are ignored; Bluetooth remote events have no RF slot and need separate source selection to support safely. The manual Hubitat `push` command, if used, emits a digital event.
 
 ## Manual installation
 
