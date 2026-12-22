@@ -7,7 +7,7 @@ This Hubitat parent driver connects to a Harmony-NG Hub (github link above) acti
 
 The driver connects to the Harmony-NG Hub's `/ws` WebSocket on port `8089` by default for instant activity updates (and automatically refreshes when `config_changed` arrives), with exponential-backoff reconnect and HTTP polling fallback if the socket disconnects or **Use WebSocket** is turned off. It authenticates using an `Authorization: Bearer` header when a token is configured — it does not put the token in the URL, and it does not connect to the handheld remote's USB Ethernet address or the stock Logitech WebSocket service.
 
-The parent device also exposes **PushableButton** with four buttons. Physical presses from the configured Harmony RF remote slot become Hubitat `pushed` events on the parent, so the parent can be selected directly in Button Controller and other button apps. Button events require the WebSocket connection; HTTP polling does not carry them.
+The parent device also exposes **PushableButton** and **HoldableButton** with four buttons. Physical keys from the configured Harmony RF remote slot become Hubitat `pushed` or `held` events on the parent, so the parent can be selected directly in Button Controller and other button apps. Button events require the WebSocket connection; HTTP polling does not carry them.
 
 ## Install with Hubitat Package Manager
 In HPM, Search for Harmony-NG from shadowjig in Hubitat Package Manager and install it.
@@ -28,7 +28,7 @@ In HPM, Search for Harmony-NG from shadowjig in Hubitat Package Manager and inst
 
 You can also enter or edit the exact case-sensitive Harmony-NG `button` identifiers in the four **RF remote key for Hubitat button 1–4** preferences. To discover them manually, enable debug logging and press each key; the parent log shows `RF remote slot ... button '...' action '...'`. Leave a field blank to disable that Hubitat button. The same identifier in more than one field is ambiguous and is ignored.
 
-Only `button` WebSocket events with `source: "remote_rf"` from that slot are eligible. `press` emits one Hubitat push; Harmony-NG may instead report a short physical press as `tap` when a long or double press binding exists, which also emits one push. `hold` and `release` do not push. API client and Bluetooth remote events are ignored; Bluetooth remote events have no RF slot and need separate source selection to support safely. The manual Hubitat `push` command, if used, emits a digital event.
+Only `button` WebSocket events with `source: "remote_rf"` from that slot are eligible. On `press` or `tap`, `pressType: "short"` emits `pushed` and `pressType: "long"` emits `held`; if `pressType` is absent, the event remains a `pushed`. `pressType: "double"` and unknown types are ignored. `hold` and `release` actions never emit additional button events. Harmony-NG provides `pressType` when a key has a long- or double-press binding; without it, this driver cannot reliably distinguish a long hold. API client and Bluetooth remote events are ignored; Bluetooth remote events have no RF slot and need separate source selection to support safely. The manual Hubitat `push` and `hold` commands emit digital events.
 
 ## Manual installation
 

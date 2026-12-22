@@ -28,6 +28,7 @@ import groovy.transform.Field
 metadata {
     definition(name: "Harmony-NG Hub Parent", namespace: "shadowjig", author: "shadowjig") {
         capability "Actuator"
+        capability "HoldableButton"
         capability "Initialize"
         capability "Presence Sensor"
         capability "PushableButton"
@@ -450,7 +451,7 @@ private void handleRemoteButton(Map msg) {
     String action = (msg.action instanceof String) ? msg.action : null
     if (debugLogging) log.debug "${device.displayName}: RF remote slot ${msg.slot} button '${button}' action '${action}'"
     if (!(msg.slot instanceof Number) || msg.slot != parsedRemoteSlot()) return
-    // A short key with a long/double-press binding is reported as a single tap.
+    // A key with a long/double-press binding may arrive as a single tap.
     if (!button || !(action in ["press", "tap"])) return
 
     if (state.buttonLearningNumber != null) {
@@ -468,7 +469,18 @@ private void handleRemoteButton(Map msg) {
     }
     if (matches.size() != 1) return
 
-    sendEvent(name: "pushed", value: matches[0], isStateChange: true, type: "physical")
+    String eventName
+    if (!msg.containsKey("pressType")) {
+        eventName = "pushed"
+    } else if (msg.pressType == "short") {
+        eventName = "pushed"
+    } else if (msg.pressType == "long") {
+        eventName = "held"
+    } else {
+        // A double press or unknown type is neither a short push nor a long hold.
+        return
+    }
+    sendEvent(name: eventName, value: matches[0], isStateChange: true, type: "physical")
 }
 
 void push(Integer buttonNumber) {
@@ -477,6 +489,14 @@ void push(Integer buttonNumber) {
         return
     }
     sendEvent(name: "pushed", value: buttonNumber, isStateChange: true, type: "digital")
+}
+
+void hold(Integer buttonNumber) {
+    if (buttonNumber == null || buttonNumber < 1 || buttonNumber > 4) {
+        log.warn "${device.displayName}: hold requires a Hubitat button number from 1 to 4"
+        return
+    }
+    sendEvent(name: "held", value: buttonNumber, isStateChange: true, type: "digital")
 }
 
 private void sendWsMessage(Map payload) {
